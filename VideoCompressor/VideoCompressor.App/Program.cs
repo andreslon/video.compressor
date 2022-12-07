@@ -1,40 +1,87 @@
 ﻿using FFMpegCore;
 using FFMpegCore.Enums;
 
-string path = "D:\\test";
-DirectoryInfo d = new DirectoryInfo(path);
-
-Console.WriteLine("Starting Compression...");
-
-foreach (var file in d.GetFiles())
+while (true)
 {
-    try
+    string inputFolderPath = string.Empty;
+    do
     {
-        string input = file.FullName;
-        string output = $"{path}\\output\\{file.Name}";
-        Console.WriteLine($"Converting {file.Name}");
-        Convert(input, output);
-        file.Delete();
-    }
-    catch (Exception ex)
-    {
-        throw;
-    }
+        Console.Write("Input Folder Path:");
+        inputFolderPath = Console.ReadLine();
+    } while (string.IsNullOrEmpty(inputFolderPath));
 
+    DirectoryInfo inputFolderDirectory = new DirectoryInfo(inputFolderPath);
+
+    Console.WriteLine("Starting Compression...");
+    ProcessFolder(inputFolderDirectory);
+    Console.WriteLine("Finished Compression...");
 }
-Console.WriteLine("Finished Compression...");
 
-void Convert(string input, string output)
+void ProcessFolder(DirectoryInfo Folder)
 {
+    Console.WriteLine($"Processing {Folder.Name}");
+    string inputPath = Folder.FullName, outputPath = $"{inputPath}_NEW";
+    if (!inputPath.Contains("NEW"))
+        ProcessFiles(Folder.GetFiles(), outputPath);
 
+    foreach (var childFolder in Folder.GetDirectories())
+        ProcessFolder(childFolder);
+}
+
+void ProcessFiles(FileInfo[] fileInfos, string outputPath)
+{
+    Directory.CreateDirectory(outputPath);
+    VideoSize quality = VideoSize.Original;
+    Console.WriteLine("Select Quality:");
+    Console.Write("  0:Original | 1:HD (720) | 2:FullHD (1024) = ");
+    switch (Console.ReadLine().ToString())
+    {
+        case "1":
+            quality = VideoSize.Hd;
+            break;
+        case "2":
+            quality = VideoSize.FullHd;
+            break;
+        default:
+            quality = VideoSize.Original;
+            break;
+    }
+    foreach (var file in fileInfos)
+    {
+        try
+        {
+            
+            string input = file.FullName;
+            string inputName = file.Name;
+            if (file.FullName.Contains(".mov"))
+            {
+                string newInput = input.Replace(".mov", ".mp4");
+                inputName= inputName.Replace(".mov", ".mp4");
+                File.Move(input, newInput); 
+                File.Delete(input); 
+                input= newInput;
+            }
+            string output = $"{outputPath}\\{inputName}";
+            Console.WriteLine($"Converting {inputName}");
+            Convert(input, output, quality);
+            //File.Delete(input);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"ERROR Converting {file.Name}");
+        }
+    }
+}
+
+void Convert(string input, string output, VideoSize quality)
+{
     FFMpeg.Convert(
           input,
           output,
           VideoType.Mp4,
           Speed.Medium,
-          VideoSize.FullHd,
+          quality,
           AudioQuality.Low,
          true
          );
 }
-
