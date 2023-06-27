@@ -49,14 +49,13 @@ void ProcessFiles(FileInfo[] fileInfos, string outputPath)
     foreach (var file in fileInfos)
     {
         try
-        {
-            
+        { 
             string input = file.FullName;
             string inputName = file.Name;
-            if (file.FullName.Contains(".mov"))
+            if (file.FullName.ToLower().Contains(".mov"))
             {
-                string newInput = input.Replace(".mov", ".mp4");
-                inputName= inputName.Replace(".mov", ".mp4");
+                string newInput = input.Replace(".mov", ".mp4").Replace(".MOV", ".mp4");
+                inputName= inputName.Replace(".mov", ".mp4").Replace(".MOV", ".mp4");
                 File.Move(input, newInput); 
                 File.Delete(input); 
                 input= newInput;
@@ -64,7 +63,7 @@ void ProcessFiles(FileInfo[] fileInfos, string outputPath)
             string output = $"{outputPath}\\{inputName}";
             Console.WriteLine($"Converting {inputName}");
             Convert(input, output, quality);
-            //File.Delete(input);
+            File.Delete(input);
         }
         catch (Exception ex)
         {
