@@ -8,6 +8,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Threading;
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Security.Cryptography;
 
 // Definición de clase para las opciones de procesamiento
 class ProcessingOptions
@@ -89,29 +91,92 @@ class Program
                 
                 // Procesar archivos
                 Console.WriteLine("Buscando archivos para procesar...");
-                ProcessFilesInFolder(folder, outputPath, options);
+                
+                // Obtener todos los archivos que se pueden procesar
+                var files = folder.GetFiles();
+                var videosToProcess = files.Where(f => SupportedVideoExtensions.Contains(f.Extension.ToLower())).ToList();
+                var imagesToProcess = files.Where(f => SupportedImageExtensions.Contains(f.Extension.ToLower())).ToList();
+                
+                int totalFiles = 0;
+                if (options.ProcessVideos)
+                {
+                    Console.WriteLine($"Se encontraron {videosToProcess.Count} archivos de video");
+                    totalFiles += videosToProcess.Count;
+                }
+                
+                if (options.ProcessImages)
+                {
+                    Console.WriteLine($"Se encontraron {imagesToProcess.Count} imágenes");
+                    totalFiles += imagesToProcess.Count;
+                }
+                
+                if (totalFiles == 0)
+                {
+                    Console.WriteLine("No hay archivos para procesar en esta carpeta");
+                }
+                else
+                {
+                    Console.WriteLine($"Procesando {totalFiles} archivos...");
+                    int processedCount = 0;
+                    
+                    // Procesar videos
+                    if (options.ProcessVideos)
+                    {
+                        foreach (var videoFile in videosToProcess)
+                        {
+                            processedCount++;
+                            Console.WriteLine($"Procesando video ({processedCount}/{totalFiles}): {videoFile.Name}");
+                            bool success = ProcessVideo(videoFile, outputPath, options);
+                            
+                            if (success)
+                            {
+                                try
+                                {
+                                    // Eliminar archivo original
+                                    Console.WriteLine($"Eliminando archivo original: {videoFile.Name}");
+                                    File.Delete(videoFile.FullName);
+                                    Console.WriteLine($"✓ ARCHIVO ORIGINAL ELIMINADO: {videoFile.Name}");
+                                }
+                                catch (Exception ex)
+                                {
+                                    Console.WriteLine($"✗ ERROR AL ELIMINAR ARCHIVO ORIGINAL: {ex.Message}");
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Procesar imágenes
+                    if (options.ProcessImages)
+                    {
+                        foreach (var imageFile in imagesToProcess)
+                        {
+                            processedCount++;
+                            Console.WriteLine($"Procesando imagen ({processedCount}/{totalFiles}): {imageFile.Name}");
+                            bool success = ProcessImage(imageFile, outputPath, options);
+                            
+                            if (success)
+                            {
+                                try
+                                {
+                                    // Eliminar archivo original
+                                    Console.WriteLine($"Eliminando archivo original: {imageFile.Name}");
+                                    File.Delete(imageFile.FullName);
+                                    Console.WriteLine($"✓ ARCHIVO ORIGINAL ELIMINADO: {imageFile.Name}");
+                                }
+                                catch (Exception ex)
+                                {
+                                    Console.WriteLine($"✗ ERROR AL ELIMINAR ARCHIVO ORIGINAL: {ex.Message}");
+                                }
+                            }
+                        }
+                    }
+                    
+                    Console.WriteLine($"Procesamiento completado. {processedCount} archivos procesados.");
+                }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"ERROR al crear directorio de salida: {ex.Message}");
-                Console.WriteLine("Intentando con ruta alternativa...");
-                
-                // Intentar con un nombre de carpeta sin caracteres problemáticos
-                outputPath = Path.Combine(
-                    Path.GetDirectoryName(inputPath),
-                    $"{Path.GetFileName(inputPath).Replace(" ", "_")}_Compressed"
-                );
-                
-                Console.WriteLine($"Ruta alternativa: {outputPath}");
-                try
-                {
-                    Directory.CreateDirectory(outputPath);
-                    ProcessFilesInFolder(folder, outputPath, options);
-                }
-                catch (Exception ex2)
-                {
-                    Console.WriteLine($"ERROR al crear directorio alternativo: {ex2.Message}");
-                }
+                Console.WriteLine($"ERROR al procesar carpeta: {ex.Message}");
             }
         }
         else
@@ -126,136 +191,7 @@ class Program
         }
     }
     
-    static void ProcessFilesInFolder(DirectoryInfo folder, string outputPath, ProcessingOptions options)
-    {
-        if (!Directory.Exists(outputPath))
-        {
-            Console.WriteLine($"Creando directorio: {outputPath}");
-            Directory.CreateDirectory(outputPath);
-        }
-        
-        var files = folder.GetFiles();
-        
-        if (files.Length == 0)
-        {
-            Console.WriteLine($"No se encontraron archivos en: {folder.Name}");
-            return;
-        }
-        
-        Console.WriteLine($"Se encontraron {files.Length} archivos en: {folder.Name}");
-        
-        // Lista para almacenar todos los archivos a procesar
-        var filesToProcess = new ConcurrentBag<FileInfo>();
-        
-        // Agregar videos a la lista de procesamiento
-        if (options.ProcessVideos)
-        {
-            var videoFiles = files.Where(f => SupportedVideoExtensions.Contains(f.Extension.ToLower())).ToArray();
-            if (videoFiles.Length > 0)
-            {
-                Console.WriteLine($"Agregando {videoFiles.Length} archivos de video a la cola de procesamiento");
-                foreach (var file in videoFiles)
-                {
-                    filesToProcess.Add(file);
-                }
-            }
-            else
-            {
-                Console.WriteLine("No se encontraron archivos de video para procesar");
-            }
-        }
-        
-        // Agregar imágenes a la lista de procesamiento
-        if (options.ProcessImages)
-        {
-            var imageFiles = files.Where(f => SupportedImageExtensions.Contains(f.Extension.ToLower())).ToArray();
-            if (imageFiles.Length > 0)
-            {
-                Console.WriteLine($"Agregando {imageFiles.Length} imágenes a la cola de procesamiento");
-                foreach (var file in imageFiles)
-                {
-                    filesToProcess.Add(file);
-                }
-            }
-            else
-            {
-                Console.WriteLine("No se encontraron imágenes para procesar");
-            }
-        }
-        
-        if (filesToProcess.Count == 0)
-        {
-            Console.WriteLine("No hay archivos para procesar en esta carpeta");
-            return;
-        }
-        
-        Console.WriteLine($"Iniciando procesamiento paralelo de {filesToProcess.Count} archivos con 3 hilos...");
-        
-        // Contador para seguimiento
-        int processedCount = 0;
-        int totalFiles = filesToProcess.Count;
-        
-        // Semáforo para limitar a 3 procesos en paralelo
-        SemaphoreSlim semaphore = new SemaphoreSlim(3);
-        
-        // Lista de tareas
-        var tasks = new List<Task>();
-        
-        // Procesamiento paralelo
-        foreach (var file in filesToProcess)
-        {
-            tasks.Add(Task.Run(async () => {
-                try
-                {
-                    // Esperar a que haya un slot disponible
-                    await semaphore.WaitAsync();
-                    
-                    Console.WriteLine($"Procesando ({Interlocked.Increment(ref processedCount)}/{totalFiles}): {file.Name}");
-                    
-                    bool success = false;
-                    if (SupportedVideoExtensions.Contains(file.Extension.ToLower()))
-                    {
-                        success = ProcessVideoFile(file, outputPath, options, true);
-                    }
-                    else if (SupportedImageExtensions.Contains(file.Extension.ToLower()))
-                    {
-                        success = ProcessImageFile(file, outputPath, options, true);
-                    }
-                    
-                    // Borrar archivo de origen si se procesó correctamente
-                    if (success)
-                    {
-                        try
-                        {
-                            File.Delete(file.FullName);
-                            Console.WriteLine($"  ✓ Archivo original borrado: {file.Name}");
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine($"  ✗ No se pudo borrar el archivo original {file.Name}: {ex.Message}");
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error procesando {file.Name}: {ex.Message}");
-                }
-                finally
-                {
-                    // Liberar un slot
-                    semaphore.Release();
-                }
-            }));
-        }
-        
-        // Esperar a que todas las tareas finalicen
-        Task.WaitAll(tasks.ToArray());
-        
-        Console.WriteLine($"Procesamiento de carpeta completado: {folder.Name} -> {Path.GetFileName(outputPath)}");
-        Console.WriteLine($"Se procesaron {processedCount} archivos de {totalFiles}");
-    }
-    
-    static bool ProcessVideoFile(FileInfo file, string outputPath, ProcessingOptions options, bool keepSourceFile = false)
+    static bool ProcessVideo(FileInfo file, string outputPath, ProcessingOptions options)
     {
         try
         { 
@@ -265,7 +201,7 @@ class Program
             // Determinar automáticamente el nivel de compresión según el tamaño
             int compressionLevel = DetermineCompressionLevel(file.Length);
             
-            Console.WriteLine($"\n>> Comprimiendo video: {Path.GetFileName(input)}");
+            Console.WriteLine($">> Comprimiendo video: {Path.GetFileName(input)}");
             Console.WriteLine($"   Tamaño original: {FormatFileSize(file.Length)}");
             Console.WriteLine($"   Nivel de compresión: {compressionLevel}");
             
@@ -295,28 +231,17 @@ class Program
             }
             
             // Añadir timestamp al nombre para evitar duplicados
-            baseName = Path.GetFileNameWithoutExtension(fileName);
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            fileName = $"{baseName}_{timestamp}{extension}";
+            fileName = $"{timestamp}_{baseName}{extension}";
             
             string output = Path.Combine(outputPath, fileName);
             
-            // Si el archivo ya existe en destino y no queremos sobrescribir, omitir
+            // Si el archivo ya existe en destino, omitir
             if (File.Exists(output))
             {
                 FileInfo existingFile = new FileInfo(output);
                 Console.WriteLine($"   ⚠ El archivo ya existe en destino ({FormatFileSize(existingFile.Length)})");
-                
-                // Si el archivo existente es más pequeño que el original, continuar
-                if (existingFile.Length < file.Length)
-                {
-                    Console.WriteLine($"   ℹ El archivo existente es más pequeño, se continuará con la compresión");
-                }
-                else
-                {
-                    Console.WriteLine($"   ℹ El archivo existente es más grande o igual, omitiendo compresión");
-                    return true;
-                }
+                return false;
             }
             
             // Verificar si el directorio existe o crearlo
@@ -326,11 +251,89 @@ class Program
                 Directory.CreateDirectory(outputDir);
             }
             
+            // Calidad de video
             VideoSize quality = options.PreserveResolution ? VideoSize.Original : VideoSize.FullHd;
             
             Console.WriteLine($"   Ruta de salida: {output}");
             
-            bool success = ConvertVideo(input, output, quality, compressionLevel);
+            // Intentar comprimir el video
+            bool success = false;
+            
+            try
+            {
+                // Configurar calidad según el nivel de compresión
+                Speed speed = Speed.VeryFast;
+                AudioQuality audioQuality = AudioQuality.Normal;
+                
+                switch (compressionLevel)
+                {
+                    case 1: // Ligera - buen equilibrio
+                        speed = Speed.Fast;
+                        audioQuality = AudioQuality.Normal;
+                        break;
+                    case 3: // Fuerte
+                        speed = Speed.VeryFast;
+                        audioQuality = AudioQuality.Low;
+                        break;
+                    default: // Media
+                        speed = Speed.Fast;
+                        audioQuality = AudioQuality.Normal;
+                        break;
+                }
+                
+                FFMpeg.Convert(
+                    input,
+                    output,
+                    VideoType.Mp4,
+                    speed,
+                    quality,
+                    audioQuality,
+                    true
+                );
+                
+                success = true;
+                Console.WriteLine($"   Conversión completada con éxito");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"   Error con FFMpegCore: {ex.Message}");
+                
+                // Intentar con FFmpeg directo
+                try
+                {
+                    int crf = (compressionLevel == 1) ? 22 : ((compressionLevel == 3) ? 28 : 24);
+                    string preset = (compressionLevel == 3) ? "veryfast" : "fast";
+                    
+                    var process = new System.Diagnostics.Process
+                    {
+                        StartInfo = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "ffmpeg",
+                            Arguments = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -c:a aac -b:a 128k -y \"{output}\"",
+                            UseShellExecute = false,
+                            CreateNoWindow = false
+                        }
+                    };
+                    
+                    process.Start();
+                    bool exited = process.WaitForExit(5 * 60 * 1000); // 5 minutos
+                    
+                    success = exited && process.ExitCode == 0 && File.Exists(output);
+                    
+                    if (success)
+                    {
+                        Console.WriteLine($"   Conversión completada usando FFmpeg directo");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"   Error en la conversión usando FFmpeg directo");
+                    }
+                }
+                catch (Exception ffmpegEx)
+                {
+                    Console.WriteLine($"   Error ejecutando FFmpeg: {ffmpegEx.Message}");
+                }
+            }
             
             // Verificar si la compresión fue exitosa
             if (success && File.Exists(output))
@@ -342,6 +345,15 @@ class Program
                 Console.WriteLine($"   - Tamaño original: {FormatFileSize(file.Length)}");
                 Console.WriteLine($"   - Tamaño comprimido: {FormatFileSize(outputFile.Length)}");
                 Console.WriteLine($"   - Ratio: {ratioPercent:F1}%");
+                Console.WriteLine($"   - ORIGINAL SERÁ ELIMINADO");
+                
+                // Si el archivo comprimido es más grande, usar el original
+                if (outputFile.Length >= file.Length)
+                {
+                    Console.WriteLine($"   ⚠ El archivo comprimido es más grande que el original, usando original");
+                    File.Delete(output);
+                    File.Copy(input, output);
+                }
                 
                 return true;
             }
@@ -358,7 +370,7 @@ class Program
         }
     }
     
-    static bool ProcessImageFile(FileInfo file, string outputPath, ProcessingOptions options, bool keepSourceFile = false)
+    static bool ProcessImage(FileInfo file, string outputPath, ProcessingOptions options)
     {
         try
         {
@@ -381,7 +393,7 @@ class Program
             // Determinar automáticamente el nivel de compresión según el tamaño
             int compressionLevel = DetermineCompressionLevel(file.Length);
             
-            Console.WriteLine($"\n>> Optimizando imagen: {Path.GetFileName(input)}");
+            Console.WriteLine($">> Optimizando imagen: {Path.GetFileName(input)}");
             Console.WriteLine($"   Tamaño original: {FormatFileSize(file.Length)}");
             
             // Si es demasiado largo, recortar el nombre pero mantener extensión
@@ -394,26 +406,16 @@ class Program
             
             // Añadir timestamp al nombre para evitar duplicados
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            fileName = $"{baseName}_{timestamp}{extension}";
+            fileName = $"{timestamp}_{baseName}{extension}";
             
             string output = Path.Combine(outputPath, fileName);
             
-            // Si el archivo ya existe en destino y no queremos sobrescribir, omitir
+            // Si el archivo ya existe en destino, omitir
             if (File.Exists(output))
             {
                 FileInfo existingFile = new FileInfo(output);
                 Console.WriteLine($"   ⚠ El archivo ya existe en destino ({FormatFileSize(existingFile.Length)})");
-                
-                // Si el archivo existente es más pequeño que el original, continuar
-                if (existingFile.Length < file.Length)
-                {
-                    Console.WriteLine($"   ℹ El archivo existente es más pequeño, se continuará con la compresión");
-                }
-                else
-                {
-                    Console.WriteLine($"   ℹ El archivo existente es más grande o igual, omitiendo compresión");
-                    return true;
-                }
+                return false;
             }
             
             // Verificar si el directorio existe o crearlo
@@ -423,19 +425,88 @@ class Program
                 Directory.CreateDirectory(outputDir);
             }
             
-            bool success = CompressImage(input, output, compressionLevel);
+            // Si la imagen es menor de 1MB, simplemente copiar
+            if (file.Length < 1024 * 1024)
+            {
+                Console.WriteLine($"   Imagen pequeña, copiando sin compresión: {Path.GetFileName(input)}");
+                File.Copy(input, output, true);
+                Console.WriteLine($"   ✓ Imagen copiada: {Path.GetFileName(output)}");
+                return true;
+            }
             
-            // Verificar si la compresión fue exitosa
+            // Para imágenes más grandes, comprimir usando FFmpeg
+            bool success = false;
+            
+            try
+            {
+                // Comprimir según el tipo de archivo
+                string compressionArgs = "";
+                string extension_lower = extension.ToLower();
+                
+                switch (extension_lower)
+                {
+                    case ".jpg":
+                    case ".jpeg":
+                        int jpegQuality = compressionLevel == 1 ? 90 : (compressionLevel == 3 ? 75 : 85);
+                        compressionArgs = $"-q:v {jpegQuality}";
+                        break;
+                    case ".png":
+                        compressionArgs = "-compression_level 9";
+                        break;
+                    default:
+                        compressionArgs = "-q:v 85";
+                        break;
+                }
+                
+                var process = new System.Diagnostics.Process
+                {
+                    StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "ffmpeg",
+                        Arguments = $"-i \"{input}\" {compressionArgs} -y \"{output}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }
+                };
+                
+                process.Start();
+                bool exited = process.WaitForExit(30 * 1000); // 30 segundos max
+                
+                success = exited && process.ExitCode == 0 && File.Exists(output);
+                
+                if (!success)
+                {
+                    Console.WriteLine($"   Error en la compresión de imagen, copiando original");
+                    File.Copy(input, output, true);
+                    success = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"   Error en la compresión: {ex.Message}, copiando original");
+                File.Copy(input, output, true);
+                success = true;
+            }
+            
+            // Verificar si la operación fue exitosa
             if (success && File.Exists(output))
             {
                 FileInfo outputFile = new FileInfo(output);
                 double ratioPercent = (double)outputFile.Length / file.Length * 100.0;
                 
-                Console.WriteLine($"   Compresión completada:");
+                Console.WriteLine($"   Operación completada:");
                 Console.WriteLine($"   - Tamaño original: {FormatFileSize(file.Length)}");
-                Console.WriteLine($"   - Tamaño comprimido: {FormatFileSize(outputFile.Length)}");
+                Console.WriteLine($"   - Tamaño nuevo: {FormatFileSize(outputFile.Length)}");
                 Console.WriteLine($"   - Ratio: {ratioPercent:F1}%");
-                Console.WriteLine($"   - Archivo: {Path.GetFileName(output)}");
+                Console.WriteLine($"   - ORIGINAL SERÁ ELIMINADO");
+                
+                // Si el archivo comprimido es más grande, usar el original
+                if (outputFile.Length >= file.Length)
+                {
+                    Console.WriteLine($"   ⚠ El archivo comprimido es más grande que el original, usando original");
+                    File.Delete(output);
+                    File.Copy(input, output);
+                }
                 
                 return true;
             }
@@ -516,460 +587,30 @@ class Program
             return false;
         }
     }
-
-    static bool ConvertVideo(string input, string output, VideoSize quality, int compressionLevel)
-    {
-        try
-        {
-            // Verificar primero si el archivo existe y es accesible
-            if (!File.Exists(input))
-            {
-                Console.WriteLine($"ERROR: El archivo de entrada no existe: {input}");
-                return false;
-            }
-            
-            // Sanitizar rutas para evitar problemas con caracteres especiales
-            input = SanitizePath(input);
-            
-            // Para evitar problemas con caracteres especiales en la ruta de salida
-            string outputDir = Path.GetDirectoryName(output);
-            string outputFileName = Path.GetFileName(output);
-            
-            // Sanitizar el nombre del archivo de salida para evitar caracteres problemáticos
-            outputFileName = SanitizeFileName(outputFileName);
-            
-            // Reconstruir la ruta de salida correctamente sanitizada
-            output = Path.Combine(SanitizePath(outputDir), outputFileName);
-            
-            // Crear directorio de salida si no existe
-            if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
-            {
-                Directory.CreateDirectory(outputDir);
-            }
-
-            Console.WriteLine($"Starting conversion of {Path.GetFileName(input)}...");
-            Console.WriteLine($"Input: {input}");
-            Console.WriteLine($"Output: {output}");
-            
-            // Primero intentamos usar FFMpegCore (más confiable)
-            try
-            {
-                Console.WriteLine("Usando FFMpegCore para la conversión...");
-                
-                // Configurar calidad según el nivel de compresión
-                Speed speed = Speed.VeryFast;
-                VideoSize videoSize = quality;
-                AudioQuality audioQuality = AudioQuality.Normal;
-                
-                switch (compressionLevel)
-                {
-                    case 1: // Ligera - buen equilibrio
-                        speed = Speed.Fast;
-                        audioQuality = AudioQuality.Normal;
-                        break;
-                    case 3: // Fuerte
-                        speed = Speed.VeryFast;
-                        audioQuality = AudioQuality.Low;
-                        break;
-                    default: // Media
-                        speed = Speed.Fast;
-                        audioQuality = AudioQuality.Normal;
-                        break;
-                }
-                
-                FFMpeg.Convert(
-                    input,
-                    output,
-                    VideoType.Mp4,
-                    speed,
-                    videoSize,
-                    audioQuality,
-                    true
-                );
-                
-                Console.WriteLine($"Conversión completada con éxito: {Path.GetFileName(output)}");
-                
-                // Verificar si se redujo el tamaño
-                FileInfo originalFile = new FileInfo(input);
-                FileInfo compressedFile = new FileInfo(output);
-                
-                if (compressedFile.Exists && compressedFile.Length >= originalFile.Length)
-                {
-                    Console.WriteLine("El archivo comprimido es más grande que el original, intentando comprimir más...");
-                    // Intentar comprimir con parámetros más fuertes
-                    return FallbackConvertVideo(input, output, quality, 3);
-                }
-                
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error con FFMpegCore: {ex.Message}");
-                // Continuar con el método directo mediante FFmpeg
-            }
-            
-            return FallbackConvertVideo(input, output, quality, compressionLevel);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error durante la conversión: {ex.Message}");
-            return false;
-        }
-    }
-
-    // Método alternativo para conversión mediante línea de comandos
-    static bool FallbackConvertVideo(string input, string output, VideoSize quality, int compressionLevel)
-    {
-        try {
-            Console.WriteLine("Usando FFmpeg directo para la conversión...");
-            
-            // Crear un archivo temporal en el directorio temporal del sistema
-            string tempDir = Path.GetTempPath();
-            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            string tempFileName = $"temp_{timestamp}_{DateTime.Now.Ticks}_{new Random().Next(1000, 9999)}.mp4";
-            string tempOutput = Path.Combine(tempDir, tempFileName);
-            
-            Console.WriteLine($"Usando archivo temporal: {tempOutput}");
-            
-            // Definir parámetros de compresión basados en el nivel
-            int crf;
-            string preset;
-            
-            switch (compressionLevel)
-            {
-                case 1: // Ligera
-                    crf = 22;
-                    preset = "fast";
-                    break;
-                case 3: // Fuerte
-                    crf = 28;
-                    preset = "veryfast";
-                    break;
-                default: // Media
-                    crf = 24;
-                    preset = "fast";
-                    break;
-            }
-            
-            int width = 0, height = 0;
-            
-            if (quality != VideoSize.Original)
-            {
-                width = quality == VideoSize.Hd ? 1280 : 1920;
-                height = quality == VideoSize.Hd ? 720 : 1080;
-            }
-            
-            string args;
-            
-            // Armar la línea de comandos usando la ruta temporal
-            if (width > 0 && height > 0)
-            {
-                args = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -vf scale={width}:{height} -c:a aac -b:a 128k -y \"{tempOutput}\"";
-            }
-            else
-            {
-                args = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -c:a aac -b:a 128k -y \"{tempOutput}\"";
-            }
-            
-            Console.WriteLine($"Ejecutando: ffmpeg {args}");
-            
-            var process = new System.Diagnostics.Process
-            {
-                StartInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "ffmpeg",
-                    Arguments = args,
-                    UseShellExecute = false,
-                    CreateNoWindow = false
-                }
-            };
-            
-            process.Start();
-            
-            // Establecer timeout máximo (5 minutos)
-            bool exited = process.WaitForExit(5 * 60 * 1000);
-            
-            if (!exited)
-            {
-                Console.WriteLine("La conversión está tardando demasiado. Terminando proceso...");
-                try { process.Kill(); } catch {}
-                return false;
-            }
-            else if (process.ExitCode != 0)
-            {
-                Console.WriteLine($"Error en FFmpeg. Intentando con configuración más simple...");
-                
-                // Usar configuración ultrafast con nombre de archivo más simple
-                string simpleName = $"simple_{timestamp}_{DateTime.Now.Ticks}.mp4";
-                string simpleOutput = Path.Combine(tempDir, simpleName);
-                
-                args = $"-i \"{input}\" -c:v libx264 -preset ultrafast -crf 28 -c:a aac -b:a 128k -y \"{simpleOutput}\"";
-                
-                var retryProcess = new System.Diagnostics.Process
-                {
-                    StartInfo = new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = "ffmpeg",
-                        Arguments = args,
-                        UseShellExecute = false,
-                        CreateNoWindow = false
-                    }
-                };
-                
-                Console.WriteLine($"Reintentando con: ffmpeg {args}");
-                retryProcess.Start();
-                exited = retryProcess.WaitForExit(3 * 60 * 1000);
-                
-                if (!exited || retryProcess.ExitCode != 0)
-                {
-                    Console.WriteLine("Falló la compresión simplificada. No se pudo comprimir.");
-                    return false;
-                }
-                
-                // Si llegamos aquí, usar el archivo simple como resultado
-                tempOutput = simpleOutput;
-            }
-            
-            // Si llegamos aquí, la compresión fue exitosa
-            if (File.Exists(tempOutput))
-            {
-                // Verificar tamaño
-                FileInfo originalFile = new FileInfo(input);
-                FileInfo compressedFile = new FileInfo(tempOutput);
-                
-                Console.WriteLine($"Archivo original: {FormatFileSize(originalFile.Length)}");
-                Console.WriteLine($"Archivo comprimido: {FormatFileSize(compressedFile.Length)}");
-                
-                // Crear la carpeta de destino si no existe
-                string outputDir = Path.GetDirectoryName(output);
-                if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
-                {
-                    Directory.CreateDirectory(outputDir);
-                }
-                
-                try 
-                {
-                    // Copiar el archivo temporal a la ubicación final con el nombre original
-                    if (File.Exists(output))
-                        File.Delete(output);
-                        
-                    File.Copy(tempOutput, output, true);
-                    File.Delete(tempOutput); // Eliminar el archivo temporal
-                    
-                    Console.WriteLine($"✓ Archivo comprimido correctamente: {Path.GetFileName(output)}");
-                    double compressionRatio = (double)compressedFile.Length / originalFile.Length * 100;
-                    Console.WriteLine($"Ratio de compresión: {compressionRatio:F1}% del original");
-                    
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error al finalizar la compresión: {ex.Message}");
-                    
-                    // Intento final para grabar el archivo en algún lugar
-                    try 
-                    {
-                        string fallbackOutput = Path.Combine(
-                            outputDir,
-                            $"emergency_copy_{Path.GetFileNameWithoutExtension(output)}_{timestamp}_{DateTime.Now.Ticks}.mp4"
-                        );
-                        
-                        File.Copy(tempOutput, fallbackOutput, true);
-                        File.Delete(tempOutput);
-                        
-                        Console.WriteLine($"⚠ Se creó una copia alternativa: {Path.GetFileName(fallbackOutput)}");
-                        return true;
-                    }
-                    catch 
-                    {
-                        Console.WriteLine("⚠ No se pudo crear ninguna copia. La compresión falló completamente.");
-                        return false;
-                    }
-                }
-            }
-            
-            return false;
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error en la conversión: {ex.Message}");
-            return false;
-        }
-    }
-
-    static bool CompressImage(string input, string output, int compressionLevel)
-    {
-        try
-        {
-            // Para mayor velocidad, solo comprimimos imágenes grandes
-            FileInfo inputFile = new FileInfo(input);
-            
-            // Carpeta temporal del sistema
-            string tempDir = Path.GetTempPath();
-            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            string tempFileName = $"temp_img_{timestamp}_{DateTime.Now.Ticks}_{new Random().Next(1000, 9999)}{Path.GetExtension(input)}";
-            string tempOutput = Path.Combine(tempDir, tempFileName);
-            
-            // Si la imagen es menor de 1MB, simplemente copiar
-            if (inputFile.Length < 1024 * 1024)
-            {
-                Console.WriteLine($"Imagen pequeña, copiando sin compresión: {Path.GetFileName(input)}");
-                
-                // Asegurar que exista la carpeta de destino
-                string outputDir = Path.GetDirectoryName(output);
-                if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
-                {
-                    Directory.CreateDirectory(outputDir);
-                }
-                
-                // Copiar directamente al destino final con el nombre original
-                if (File.Exists(output))
-                    File.Delete(output);
-                    
-                File.Copy(input, output, true);
-                
-                Console.WriteLine($"✓ Imagen copiada con su nombre original: {Path.GetFileName(output)}");
-                return true;
-            }
-            
-            // Para imágenes más grandes, comprimir usando una ubicación temporal
-            string compressionArgs = "";
-            string extension = Path.GetExtension(input).ToLower();
-            
-            switch (extension)
-            {
-                case ".jpg":
-                case ".jpeg":
-                    int jpegQuality = compressionLevel == 1 ? 90 : (compressionLevel == 3 ? 75 : 85);
-                    compressionArgs = $"-q:v {jpegQuality}";
-                    break;
-                case ".png":
-                    compressionArgs = "-compression_level 9";
-                    break;
-                default:
-                    compressionArgs = "-q:v 85";
-                    break;
-            }
-            
-            string args = $"-i \"{input}\" {compressionArgs} -y \"{tempOutput}\"";
-            
-            Console.WriteLine($"Ejecutando compresión de imagen: ffmpeg {args}");
-            
-            var process = new System.Diagnostics.Process
-            {
-                StartInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "ffmpeg",
-                    Arguments = args,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                }
-            };
-            
-            process.Start();
-            bool exited = process.WaitForExit(30 * 1000);
-            
-            if (!exited || process.ExitCode != 0)
-            {
-                Console.WriteLine("Fallo en compresión de imagen, usando imagen original...");
-                
-                // Asegurar que exista la carpeta de destino
-                string outputDir = Path.GetDirectoryName(output);
-                if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
-                {
-                    Directory.CreateDirectory(outputDir);
-                }
-                
-                // Copiar directamente
-                if (File.Exists(output))
-                    File.Delete(output);
-                    
-                File.Copy(input, output, true);
-                
-                Console.WriteLine($"✓ Imagen copiada sin compresión: {Path.GetFileName(output)}");
-                return true;
-            }
-            
-            // Verificar tamaño
-            FileInfo compressedFile = new FileInfo(tempOutput);
-            if (compressedFile.Exists && compressedFile.Length >= inputFile.Length)
-            {
-                Console.WriteLine("La imagen comprimida es más grande que la original, usando original...");
-                
-                if (File.Exists(tempOutput))
-                    File.Delete(tempOutput);
-                
-                // Asegurar que exista la carpeta de destino
-                string outputDir = Path.GetDirectoryName(output);
-                if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
-                {
-                    Directory.CreateDirectory(outputDir);
-                }
-                
-                // Copiar directamente
-                if (File.Exists(output))
-                    File.Delete(output);
-                
-                File.Copy(input, output, true);
-                
-                Console.WriteLine($"✓ Imagen copiada sin compresión: {Path.GetFileName(output)}");
-                return true;
-            }
-            
-            // Copiar al destino final con nombre original
-            try
-            {
-                // Asegurar que exista la carpeta de destino
-                string outputDir = Path.GetDirectoryName(output);
-                if (!string.IsNullOrEmpty(outputDir) && !Directory.Exists(outputDir))
-                {
-                    Directory.CreateDirectory(outputDir);
-                }
-                
-                if (File.Exists(output))
-                    File.Delete(output);
-                
-                // Copiar al destino final
-                File.Copy(tempOutput, output, true);
-                File.Delete(tempOutput);
-                
-                Console.WriteLine($"✓ Imagen optimizada correctamente: {Path.GetFileName(output)}");
-                double compressionRatio = (double)compressedFile.Length / inputFile.Length * 100;
-                Console.WriteLine($"Ratio de compresión: {compressionRatio:F1}% del original");
-                
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error copiando la imagen comprimida: {ex.Message}");
-                return false;
-            }
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error comprimiendo imagen: {ex.Message}");
-            return false;
-        }
-    }
     
     // Sanitizar nombre de archivo eliminando caracteres inválidos y truncando si es necesario
     static string SanitizeFileName(string fileName)
     {
+        // Separar extensión y nombre base
+        string extension = Path.GetExtension(fileName);
+        string baseName = Path.GetFileNameWithoutExtension(fileName);
+        
         // Eliminar caracteres inválidos
         string invalidChars = Regex.Escape(new string(Path.GetInvalidFileNameChars()));
         string invalidRegex = string.Format(@"[{0}]", invalidChars);
-        fileName = Regex.Replace(fileName, invalidRegex, "");
+        baseName = Regex.Replace(baseName, invalidRegex, "");
         
         // Eliminar múltiples espacios
-        fileName = Regex.Replace(fileName, @"\s+", " ");
+        baseName = Regex.Replace(baseName, @"\s+", " ");
         
-        // Truncar si sigue siendo demasiado largo
-        if (fileName.Length > 50)
+        // Truncar si sigue siendo demasiado largo, pero preservar extensión
+        if (baseName.Length > 50)
         {
-            fileName = fileName.Substring(0, 50);
+            baseName = baseName.Substring(0, 50);
         }
         
-        return fileName.Trim();
+        // Reconstruir nombre con extensión
+        return (baseName.Trim() + extension);
     }
 
     static string SanitizePath(string path)
