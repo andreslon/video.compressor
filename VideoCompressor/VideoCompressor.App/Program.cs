@@ -374,22 +374,22 @@ class Program
                 Console.WriteLine("Usando FFMpegCore para la conversión...");
                 
                 // Configurar calidad según el nivel de compresión
-                Speed speed = Speed.UltraFast;
+                Speed speed = Speed.VeryFast;
                 VideoSize videoSize = quality;
                 AudioQuality audioQuality = AudioQuality.Normal;
                 
                 switch (compressionLevel)
                 {
-                    case 1: // Ligera
-                        speed = Speed.VeryFast;
-                        audioQuality = AudioQuality.Good;
+                    case 1: // Ligera - buen equilibrio
+                        speed = Speed.Fast;
+                        audioQuality = AudioQuality.Normal;
                         break;
                     case 3: // Fuerte
-                        speed = Speed.Fast;
+                        speed = Speed.VeryFast;
                         audioQuality = AudioQuality.Low;
                         break;
                     default: // Media
-                        speed = Speed.UltraFast;
+                        speed = Speed.Fast;
                         audioQuality = AudioQuality.Normal;
                         break;
                 }
@@ -405,6 +405,18 @@ class Program
                 );
                 
                 Console.WriteLine($"Conversión completada con éxito: {Path.GetFileName(output)}");
+                
+                // Verificar si se redujo el tamaño
+                FileInfo originalFile = new FileInfo(input);
+                FileInfo compressedFile = new FileInfo(output);
+                
+                if (compressedFile.Exists && compressedFile.Length >= originalFile.Length)
+                {
+                    Console.WriteLine("El archivo comprimido es más grande que el original. Usando original...");
+                    File.Delete(output);
+                    File.Copy(input, output, true);
+                }
+                
                 return;
             }
             catch (Exception ex)
@@ -420,16 +432,16 @@ class Program
             switch (compressionLevel)
             {
                 case 1: // Ligera
-                    crf = 23;
-                    preset = "veryfast";
+                    crf = 22;
+                    preset = "fast";
                     break;
                 case 3: // Fuerte
-                    crf = 28;
-                    preset = "ultrafast";
+                    crf = 26;
+                    preset = "veryfast";
                     break;
                 default: // Media
-                    crf = 26;
-                    preset = "ultrafast";
+                    crf = 23;
+                    preset = "fast";
                     break;
             }
             
@@ -441,17 +453,16 @@ class Program
                 height = quality == VideoSize.Hd ? 720 : 1080;
             }
             
-            // Corregir comillas en rutas de archivos
             string args;
             
             // Armar la línea de comandos
             if (width > 0 && height > 0)
             {
-                args = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -vf scale={width}:{height} -c:a aac -y \"{output}\"";
+                args = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -vf scale={width}:{height} -c:a aac -b:a 128k -y \"{output}\"";
             }
             else
             {
-                args = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -c:a aac -y \"{output}\"";
+                args = $"-i \"{input}\" -c:v libx264 -crf {crf} -preset {preset} -c:a aac -b:a 128k -y \"{output}\"";
             }
             
             Console.WriteLine($"Ejecutando: ffmpeg {args}");
@@ -488,6 +499,17 @@ class Program
             else
             {
                 Console.WriteLine($"Conversión completada con éxito: {Path.GetFileName(output)}");
+                
+                // Verificar si se redujo el tamaño
+                FileInfo originalFile = new FileInfo(input);
+                FileInfo compressedFile = new FileInfo(output);
+                
+                if (compressedFile.Exists && compressedFile.Length >= originalFile.Length)
+                {
+                    Console.WriteLine("El archivo comprimido es más grande que el original. Usando original...");
+                    File.Delete(output);
+                    File.Copy(input, output, true);
+                }
             }
         }
         catch (Exception ex)
@@ -533,7 +555,7 @@ class Program
             if (inputFile.Length < 1024 * 1024)
             {
                 File.Copy(input, output, true);
-                Console.WriteLine($"Small image, copy without processing: {Path.GetFileName(input)}");
+                Console.WriteLine($"Imagen pequeña, se copia sin procesar: {Path.GetFileName(input)}");
                 return;
             }
             
@@ -549,22 +571,22 @@ class Program
             {
                 case ".jpg":
                 case ".jpeg":
-                    // Para JPG: Calidad más baja para mayor velocidad
-                    int jpegQuality = compressionLevel == 1 ? 85 : (compressionLevel == 3 ? 65 : 75);
+                    // Para JPG: Calidad equilibrada (1-100)
+                    int jpegQuality = compressionLevel == 1 ? 92 : (compressionLevel == 3 ? 80 : 88);
                     compressionArgs = $"-q:v {jpegQuality}";
                     break;
                 case ".png":
-                    // Para PNG: Nivel de compresión menor para más velocidad
-                    compressionArgs = "-compression_level 6";
+                    // Para PNG: Compresión sin pérdidas pero eficiente
+                    compressionArgs = "-compression_level 9";
                     break;
                 default:
-                    compressionArgs = "-q:v 75";
+                    compressionArgs = "-q:v 88";
                     break;
             }
             
             string args = $"-i \"{safeInput}\" {compressionArgs} -y \"{safeOutput}\"";
             
-            Console.WriteLine($"Running fast image compression: ffmpeg {args}");
+            Console.WriteLine($"Ejecutando compresión de imagen: ffmpeg {args}");
             
             var process = new System.Diagnostics.Process
             {
@@ -586,25 +608,35 @@ class Program
             {
                 // Error o timeout, usar archivo original
                 File.Copy(input, output, true);
-                Console.WriteLine($"Using original image: {Path.GetFileName(input)}");
+                Console.WriteLine($"Usando imagen original: {Path.GetFileName(input)}");
                 return;
             }
             
-            Console.WriteLine($"Successfully optimized {Path.GetFileName(input)}");
+            // Verificar si se redujo el tamaño
+            FileInfo compressedFile = new FileInfo(output);
+            if (compressedFile.Exists && compressedFile.Length >= inputFile.Length)
+            {
+                Console.WriteLine("La imagen comprimida es más grande que la original. Usando original...");
+                File.Delete(output);
+                File.Copy(input, output, true);
+                return;
+            }
+            
+            Console.WriteLine($"Optimización exitosa: {Path.GetFileName(input)}");
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error compressing image: {ex.Message}");
+            Console.WriteLine($"Error comprimiendo imagen: {ex.Message}");
             
             // Fallback: simplemente copiar el archivo original
             try
             {
                 File.Copy(input, output, true);
-                Console.WriteLine($"Using original image: {Path.GetFileName(output)}");
+                Console.WriteLine($"Usando imagen original: {Path.GetFileName(output)}");
             }
             catch
             {
-                Console.WriteLine($"Failed to process {Path.GetFileName(input)}");
+                Console.WriteLine($"No se pudo procesar el archivo: {Path.GetFileName(input)}");
             }
         }
     }
