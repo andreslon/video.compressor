@@ -349,3 +349,4 @@ MigrationBackup/
 # Ionide (cross platform F# VS Code tools) working folder
 .ionide/
 /VideoCompressor/VideoCompressor.App/ffmpeg.exe
+/VideoCompressor/VideoCompressor.App/ffprobe.exe
